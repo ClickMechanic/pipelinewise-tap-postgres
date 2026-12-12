@@ -56,8 +56,42 @@ def open_connection(conn_config, logical_replication=False):
         cfg['connection_factory'] = psycopg2.extras.LogicalReplicationConnection
 
     conn = psycopg2.connect(**cfg)
+    register_out_of_range_temporal_types(conn)
 
     return conn
+
+
+def _clamp_out_of_range_temporal(base_caster, min_value, max_value):
+    """
+    Wrap a psycopg2 typecaster so a value Python cannot represent (e.g. a date before year 1)
+    becomes the nearest representable bound instead of raising mid-fetch and aborting the sync.
+    """
+    def cast(value, cur):
+        try:
+            return base_caster(value, cur)
+        except (ValueError, OverflowError):
+            clamped = min_value if value.rstrip().endswith('BC') else max_value
+            LOGGER.warning('%s value %s is out of range, replacing it with %s', base_caster.name, value, clamped)
+            return clamped
+
+    return psycopg2.extensions.new_type(base_caster.values, f'{base_caster.name}_CLAMPED', cast)
+
+
+def register_out_of_range_temporal_types(conn):
+    utc = datetime.timezone.utc
+    bounds = [
+        (psycopg2.extensions.PYDATE, psycopg2.extensions.PYDATEARRAY,
+         datetime.date.min, datetime.date(9999, 12, 31)),
+        (psycopg2.extensions.PYDATETIME, psycopg2.extensions.PYDATETIMEARRAY,
+         datetime.datetime.min, datetime.datetime(9999, 12, 31, 23, 59, 59, 999000)),
+        (psycopg2.extensions.PYDATETIMETZ, psycopg2.extensions.PYDATETIMETZARRAY,
+         datetime.datetime.min.replace(tzinfo=utc), datetime.datetime(9999, 12, 31, 23, 59, 59, 999000, tzinfo=utc)),
+    ]
+    for scalar_caster, array_caster, min_value, max_value in bounds:
+        clamped = _clamp_out_of_range_temporal(scalar_caster, min_value, max_value)
+        psycopg2.extensions.register_type(clamped, conn)
+        psycopg2.extensions.register_type(
+            psycopg2.extensions.new_array_type(array_caster.values, f'{array_caster.name}_CLAMPED', clamped), conn)
 
 def prepare_columns_for_select_sql(c, md_map):
     column_name = ' "{}" '.format(canonicalize_identifier(c))
