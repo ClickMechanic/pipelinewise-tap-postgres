@@ -49,12 +49,12 @@ class UncappedTemporalSyncTest(unittest.TestCase):
         self.messages.append(message)
 
     def _conn_config(self):
-        config = get_test_connection_config('tap_postgres_test')
+        config = get_test_connection_config()
         config['max_query_rows'] = None
         return config
 
     def _exec(self, statements):
-        with get_test_connection('tap_postgres_test') as conn:
+        with get_test_connection() as conn:
             conn.autocommit = True
             with conn.cursor() as cur:
                 for statement in statements:
@@ -83,7 +83,7 @@ class UncappedTemporalSyncTest(unittest.TestCase):
 
     def _assert_source_still_rejects(self, table_name, column_name, compare_type):
         """The stored value must still be one the client cannot represent as a date."""
-        with get_test_connection('tap_postgres_test') as conn:
+        with get_test_connection() as conn:
             conn.autocommit = True
             with conn.cursor() as cur:
                 cur.execute(
@@ -182,7 +182,7 @@ class UncappedTemporalSyncTest(unittest.TestCase):
         self.messages.clear()
         self._sync_twice(conn_config, [view_stream, follower_stream])
 
-        with get_test_connection('tap_postgres_test') as conn:
+        with get_test_connection() as conn:
             conn.autocommit = True
             with conn.cursor() as cur:
                 cur.execute(
