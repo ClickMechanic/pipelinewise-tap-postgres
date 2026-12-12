@@ -16,9 +16,10 @@ setup(name='pipelinewise-tap-postgres',
           'License :: OSI Approved :: GNU Affero General Public License v3',
           'Programming Language :: Python :: 3 :: Only'
       ],
+      python_requires='>=3.9',
       install_requires=[
           'pipelinewise-singer-python==1.*',
-          'psycopg2-binary==2.8.6',
+          'psycopg2-binary==2.9.12',
           'strict-rfc3339==0.7',
       ],
       extras_require={
