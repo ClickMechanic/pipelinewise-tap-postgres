@@ -3,6 +3,7 @@ import datetime
 import json
 import decimal
 import math
+import re
 import pytz
 import psycopg2
 import psycopg2.extras
@@ -14,6 +15,48 @@ from dateutil.parser import parse
 LOGGER = singer.get_logger('tap_postgres')
 
 CURSOR_ITER_SIZE = 20000
+
+# Kept well below the interpreter recursion limit, which json.loads and the
+# record encoder both consume one frame per nesting level of.
+MAX_JSON_DEPTH = 512
+_JSON_DEPTH_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[\[\]{}]', re.DOTALL)
+
+
+def json_nesting_exceeds(text, max_depth):
+    """Return True if brackets outside string literals in text nest deeper than max_depth."""
+    if text.count('[') + text.count('{') <= max_depth:
+        return False
+
+    depth = 0
+    for token in _JSON_DEPTH_TOKEN.finditer(text):
+        char = token.group()
+        if char in '[{':
+            depth += 1
+            if depth > max_depth:
+                return True
+        elif char in ']}':
+            depth -= 1
+    return False
+
+
+def parse_json_value(elem):
+    """
+    Parse a json/jsonb column value, returning None instead of raising when
+    the value is nested deeper than MAX_JSON_DEPTH or cannot be parsed, so a
+    single source value cannot abort the sync before its bookmark is written.
+    """
+    try:
+        if isinstance(elem, (bytes, bytearray)):
+            elem = elem.decode('utf-8')
+        if isinstance(elem, str) and json_nesting_exceeds(elem, MAX_JSON_DEPTH):
+            LOGGER.warning('Replacing json value nested deeper than %s levels with null', MAX_JSON_DEPTH)
+            return None
+        return json.loads(elem)
+    except RecursionError:
+        LOGGER.warning('Replacing json value too deeply nested to parse with null')
+    except (TypeError, ValueError) as exc:
+        LOGGER.warning('Replacing unparseable json value with null: %s', type(exc).__name__)
+    return None
 
 
 # pylint: disable=invalid-name,missing-function-docstring
@@ -95,7 +138,7 @@ def selected_value_to_singer_value_impl(elem, sql_datatype):
     elif sql_datatype == 'money':
         cleaned_elem = elem
     elif sql_datatype in ['json', 'jsonb']:
-        cleaned_elem = json.loads(elem)
+        cleaned_elem = parse_json_value(elem)
     elif sql_datatype == 'time with time zone':
         # time with time zone values will be converted to UTC and time zone dropped
         # Replace hour=24 with hour=0
