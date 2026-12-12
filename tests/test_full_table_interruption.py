@@ -1,4 +1,5 @@
 import unittest
+from contextlib import closing
 import tap_postgres
 import tap_postgres.sync_strategies.full_table as full_table
 import tap_postgres.sync_strategies.common as pg_common
@@ -73,7 +74,7 @@ class LogicalInterruption(unittest.TestCase):
         cow_stream = select_all_of_stream(cow_stream)
         cow_stream = set_replication_method_for_stream(cow_stream, 'LOG_BASED')
 
-        with get_test_connection() as conn:
+        with closing(get_test_connection()) as conn:
             conn.autocommit = True
             cur = conn.cursor()
 
@@ -232,7 +233,7 @@ class FullTableInterruption(unittest.TestCase):
         self.assertIsNotNone(chicken_stream)
         chicken_stream = select_all_of_stream(chicken_stream)
         chicken_stream = set_replication_method_for_stream(chicken_stream, 'FULL_TABLE')
-        with get_test_connection() as conn:
+        with closing(get_test_connection()) as conn:
             conn.autocommit = True
             cur = conn.cursor()
 
