@@ -82,19 +82,24 @@ def sync_table(conn_info, stream, state, desired_columns, md_map):
                 LOGGER.info("Beginning new incremental replication sync %s", stream_version)
                 max_query_rows = conn_info['max_query_rows']
                 limit = " LIMIT {}".format(max_query_rows) if max_query_rows else ""
+                select_params = None
                 if replication_key_value:
+                    # Identifiers may contain '%', which psycopg2 would read as a placeholder.
                     select_sql = """SELECT {}
                                     FROM {}
-                                    WHERE {} >= '{}'::{}
+                                    WHERE {} >= %s::{}
                                     ORDER BY {} ASC
-                                    {}""".format(','.join(escaped_columns),
-                                                              post_db.fully_qualified_table_name(schema_name,
-                                                                                                 stream['table_name']),
-                                                              post_db.prepare_columns_sql(replication_key),
-                                                              replication_key_value,
-                                                              replication_key_sql_datatype,
-                                                              post_db.prepare_columns_sql(replication_key),
+                                    {}""".format(','.join(escaped_columns).replace('%', '%%'),
+                                                              post_db.fully_qualified_table_name(
+                                                                  schema_name,
+                                                                  stream['table_name']).replace('%', '%%'),
+                                                              post_db.prepare_columns_sql(
+                                                                  replication_key).replace('%', '%%'),
+                                                              replication_key_sql_datatype.replace('%', '%%'),
+                                                              post_db.prepare_columns_sql(
+                                                                  replication_key).replace('%', '%%'),
                                                               limit)
+                    select_params = (replication_key_value,)
                 else:
                     #if not replication_key_value
                     select_sql = """SELECT {}
@@ -107,7 +112,7 @@ def sync_table(conn_info, stream, state, desired_columns, md_map):
                                                               limit)
 
                 LOGGER.info('select statement: %s with itersize %s', select_sql, cur.itersize)
-                cur.execute(select_sql)
+                cur.execute(select_sql, select_params)
 
                 rows_saved = 0
 

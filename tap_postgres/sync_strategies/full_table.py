@@ -126,13 +126,15 @@ def sync_table(conn_info, stream, state, desired_columns, md_map):
 
                 fq_table_name = post_db.fully_qualified_table_name(schema_name, stream['table_name'])
                 xmin = singer.get_bookmark(state, stream['tap_stream_id'], 'xmin')
+                select_params = None
                 if xmin:
                     LOGGER.info("Resuming Full Table replication %s from xmin %s", nascent_stream_version, xmin)
+                    # Identifiers may contain '%', which psycopg2 would read as a placeholder.
                     select_sql = """SELECT {}, xmin::text::bigint
-                                      FROM {} where age(xmin::xid) <= age('{}'::xid)
-                                     ORDER BY xmin::text ASC""".format(','.join(escaped_columns),
-                                                                       fq_table_name,
-                                                                       xmin)
+                                      FROM {} where age(xmin::xid) <= age(%s::text::xid)
+                                     ORDER BY xmin::text ASC""".format(','.join(escaped_columns).replace('%', '%%'),
+                                                                       fq_table_name.replace('%', '%%'))
+                    select_params = (str(xmin),)
                 else:
                     LOGGER.info("Beginning new Full Table replication %s", nascent_stream_version)
                     select_sql = """SELECT {}, xmin::text::bigint
@@ -141,7 +143,7 @@ def sync_table(conn_info, stream, state, desired_columns, md_map):
                                                                        fq_table_name)
 
                 LOGGER.info("select %s with itersize %s", select_sql, cur.itersize)
-                cur.execute(select_sql)
+                cur.execute(select_sql, select_params)
 
                 rows_saved = 0
                 for rec in cur:
