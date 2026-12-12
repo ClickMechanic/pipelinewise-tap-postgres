@@ -286,7 +286,14 @@ def selected_value_to_singer_value_impl(elem, og_sql_datatype, conn_info):
         if isinstance(elem, datetime.date):
             # logical replication gives us dates as strings UNLESS they from an array
             return elem.isoformat() + 'T00:00:00+00:00'
-        return parse(elem).isoformat() + "+00:00"
+
+        # infinity, -infinity, BC and year > 9999 dates cannot be represented, use the fallback date
+        with warnings.catch_warnings():
+            warnings.filterwarnings('error')
+            try:
+                return parse(elem).isoformat() + "+00:00"
+            except (ValueError, OverflowError, Warning):
+                return FALLBACK_DATETIME
     if sql_datatype == 'time with time zone':
         # time with time zone values will be converted to UTC and time zone dropped
         # Replace hour=24 with hour=0
