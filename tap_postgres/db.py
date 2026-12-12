@@ -56,8 +56,39 @@ def open_connection(conn_config, logical_replication=False):
         cfg['connection_factory'] = psycopg2.extras.LogicalReplicationConnection
 
     conn = psycopg2.connect(**cfg)
+    register_out_of_range_datetime_casters(conn)
 
     return conn
+
+
+MAX_DATE = datetime.date(9999, 12, 31)
+MAX_TIMESTAMP = datetime.datetime(9999, 12, 31, 23, 59, 59, 999000)
+MAX_TIMESTAMPTZ = MAX_TIMESTAMP.replace(tzinfo=datetime.timezone.utc)
+
+
+def _capping_caster(base_caster, cap):
+    # PostgreSQL stores years outside 1..9999 (e.g. BC dates) that python's datetime
+    # cannot represent; psycopg2 raises while fetching them, so cap them like
+    # prepare_columns_for_select_sql does in SQL instead of aborting the sync.
+    def cast(value, cur):
+        try:
+            return base_caster(value, cur)
+        except (ValueError, OverflowError):
+            return cap
+
+    return cast
+
+
+def register_out_of_range_datetime_casters(conn):
+    extensions = psycopg2.extensions
+    for name, base, base_array, cap in (
+            ('TAP_DATE', extensions.PYDATE, extensions.PYDATEARRAY, MAX_DATE),
+            ('TAP_TIMESTAMP', extensions.PYDATETIME, extensions.PYDATETIMEARRAY, MAX_TIMESTAMP),
+            ('TAP_TIMESTAMPTZ', extensions.PYDATETIMETZ, extensions.PYDATETIMETZARRAY, MAX_TIMESTAMPTZ)):
+        caster = extensions.new_type(base.values, name, _capping_caster(base, cap))
+        array_caster = extensions.new_array_type(base_array.values, name + '_ARRAY', caster)
+        extensions.register_type(caster, conn)
+        extensions.register_type(array_caster, conn)
 
 def prepare_columns_for_select_sql(c, md_map):
     column_name = ' "{}" '.format(canonicalize_identifier(c))
