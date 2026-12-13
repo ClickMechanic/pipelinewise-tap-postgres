@@ -61,7 +61,8 @@ Full list of options in `config.json`:
 | password                            | String  | Yes        | PostgreSQL password                                           |
 | dbname                              | String  | Yes        | PostgreSQL database name                                      |
 | filter_schemas                      | String  | No         | Comma separated schema names to scan only the required schemas to improve the performance of data extraction. (Default: None) |
-| ssl                                 | String  | No         | If set to `"true"` then use SSL via postgres sslmode `require` option. If the server does not accept SSL connections or the client certificate is not recognized the connection will fail. (Default: None) |
+| ssl                                 | String  | No         | If set to `"true"` then use SSL via postgres sslmode `verify-full` option. The connection fails if the server does not accept SSL connections, if its certificate is not signed by a trusted root certificate, or if the certificate does not match `host`. (Default: None) |
+| ssl_root_cert                       | String  | No         | Path to the CA certificate file used to verify the server certificate when `ssl` is `"true"` (postgres `sslrootcert`). If not set, libpq uses `~/.postgresql/root.crt` or the `PGSSLROOTCERT` environment variable. (Default: None) |
 | logical_poll_total_seconds          | Integer | No         | Stop running the tap when no data received from wal after certain number of seconds. (Default: 10800) |
 | break_at_end_lsn                    | Boolean | No         | Stop running the tap if the newly received lsn is after the max lsn that was detected when the tap started. (Default: true) |
 | max_run_seconds                     | Integer | No         | Stop running the tap after certain number of seconds. (Default: 43200) |
