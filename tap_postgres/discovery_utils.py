@@ -151,6 +151,10 @@ def discover_columns(connection, table_info):
             metadata.write(mdata, (), 'database-name', database_name)
             metadata.write(mdata, (), 'row-count', table_info[schema_name][table_name]['row_count'])
             metadata.write(mdata, (), 'is-view', table_info[schema_name][table_name].get('is_view'))
+            if table_info[schema_name][table_name].get('is_view'):
+                with connection.cursor() as cur:
+                    metadata.write(mdata, (), 'view-fingerprint',
+                                   post_db.view_fingerprint(cur, schema_name, table_name))
 
             column_schemas = {col_name: schema_for_column(col_info) for col_name, col_info in columns.items()}
 

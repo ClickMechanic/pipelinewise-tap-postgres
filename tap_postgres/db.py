@@ -38,6 +38,112 @@ def fully_qualified_table_name(schema, table):
     return '"{}"."{}"'.format(canonicalize_identifier(schema), canonicalize_identifier(table))
 
 
+class RelationChangedError(Exception):
+    """The relation selected for replication is no longer the one the catalog approved"""
+
+
+# Views run their functions as the role that selects from them, so a view's identity covers
+# its own definition and owner plus every relation and non-catalog function it reaches.
+VIEW_FINGERPRINT_SQL = """
+WITH RECURSIVE rels(oid) AS (
+    SELECT %s::regclass::oid
+    UNION
+    SELECT d.refobjid
+      FROM rels
+      JOIN pg_rewrite r ON r.ev_class = rels.oid
+      JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid
+     WHERE d.refclassid = 'pg_class'::regclass
+),
+rule_deps AS (
+    SELECT d.refclassid, d.refobjid
+      FROM rels
+      JOIN pg_rewrite r ON r.ev_class = rels.oid
+      JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid
+),
+procs(oid) AS (
+    SELECT refobjid FROM rule_deps WHERE refclassid = 'pg_proc'::regclass
+    UNION
+    SELECT o.oprcode::oid
+      FROM rule_deps JOIN pg_operator o ON o.oid = rule_deps.refobjid
+     WHERE rule_deps.refclassid = 'pg_operator'::regclass
+)
+SELECT md5(
+    COALESCE((SELECT string_agg(concat_ws('|', c.oid, c.relkind, c.relowner, c.reloptions::text,
+                                          CASE WHEN c.relkind IN ('v', 'm') THEN pg_get_viewdef(c.oid) END),
+                                E'\\n' ORDER BY c.oid)
+                FROM rels JOIN pg_class c ON c.oid = rels.oid), '')
+    || E'\\n--\\n' ||
+    COALESCE((SELECT string_agg(concat_ws('|', p.oid, p.proowner, p.prosecdef, p.proconfig::text,
+                                          md5(p.prosrc), p.probin),
+                                E'\\n' ORDER BY p.oid)
+                FROM procs JOIN pg_proc p ON p.oid = procs.oid
+               WHERE p.pronamespace <> 'pg_catalog'::regnamespace), ''))
+"""
+
+
+def view_fingerprint(cur, schema_name, table_name):
+    """Identity of a view or materialized view, stable for as long as its definition is unchanged"""
+    fq_table_name = fully_qualified_table_name(schema_name, table_name)
+    # pg_get_viewdef qualifies names according to search_path; pin it so the text is comparable
+    cur.execute("SELECT current_setting('search_path')")
+    search_path = cur.fetchone()[0]
+    cur.execute("SELECT set_config('search_path', 'pg_catalog', true)")
+    try:
+        cur.execute(VIEW_FINGERPRINT_SQL, (fq_table_name,))
+        fingerprint = cur.fetchone()[0]
+    finally:
+        cur.execute("SELECT set_config('search_path', %s, true)", (search_path,))
+    return fingerprint
+
+
+def lock_approved_relation(conn, schema_name, table_name, md_map):
+    """
+    Locks the relation in the current transaction of conn and checks it is still the relation
+    the catalog approved. The lock keeps it from being dropped or redefined until the
+    transaction ends, so the extract query that follows on conn reads that same relation.
+    Raises RelationChangedError when it has changed.
+    """
+    fq_table_name = fully_qualified_table_name(schema_name, table_name)
+    approved_view = bool(md_map.get((), {}).get('is-view'))
+
+    with conn.cursor() as cur:
+        cur.execute("""SELECT c.relkind
+                         FROM pg_class c
+                         JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname = %s AND c.relname = %s""", (schema_name, table_name))
+        row = cur.fetchone()
+        if row is None:
+            raise RelationChangedError('{} no longer exists'.format(fq_table_name))
+
+        if row[0] == 'm':
+            # LOCK TABLE rejects materialized views. TABLESAMPLE is rejected for views during
+            # parse analysis, before any view expansion, and otherwise holds ACCESS SHARE.
+            cur.execute('SELECT 1 FROM {} TABLESAMPLE SYSTEM (0) LIMIT 0'.format(fq_table_name))
+        else:
+            cur.execute('LOCK TABLE {} IN ACCESS SHARE MODE'.format(fq_table_name))
+
+        cur.execute('SELECT relkind FROM pg_class WHERE oid = %s::regclass', (fq_table_name,))
+        relkind = cur.fetchone()[0]
+
+        if not approved_view:
+            if relkind not in ('r', 'p'):
+                raise RelationChangedError(
+                    '{} was approved as a table but is now relation kind {!r}. '
+                    'Refusing to read it; re-run discovery and review it.'.format(fq_table_name, relkind))
+            return
+
+        approved_fingerprint = md_map.get((), {}).get('view-fingerprint')
+        if not approved_fingerprint:
+            raise RelationChangedError(
+                '{} is a view but the catalog does not record its approved definition. '
+                'Re-run discovery and review it.'.format(fq_table_name))
+
+        if view_fingerprint(cur, schema_name, table_name) != approved_fingerprint:
+            raise RelationChangedError(
+                'The definition of view {} changed after it was approved. '
+                'Refusing to read it; re-run discovery and review it.'.format(fq_table_name))
+
+
 def open_connection(conn_config, logical_replication=False):
     cfg = {
         'application_name': 'pipelinewise',

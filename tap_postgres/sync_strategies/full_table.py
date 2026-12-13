@@ -42,6 +42,8 @@ def sync_view(conn_info, stream, state, desired_columns, md_map):
 
     with metrics.record_counter(None) as counter:
         with post_db.open_connection(conn_info) as conn:
+            post_db.lock_approved_relation(conn, schema_name, stream['table_name'], md_map)
+
             with conn.cursor(cursor_factory=psycopg2.extras.DictCursor, name='stitch_cursor') as cur:
                 cur.itersize = post_db.CURSOR_ITER_SIZE
                 select_sql = 'SELECT {} FROM {}'.format(','.join(escaped_columns),
@@ -120,6 +122,8 @@ def sync_table(conn_info, stream, state, desired_columns, md_map):
                 psycopg2.extras.register_hstore(conn)
             else:
                 LOGGER.info("hstore is UNavailable")
+
+            post_db.lock_approved_relation(conn, schema_name, stream['table_name'], md_map)
 
             with conn.cursor(cursor_factory=psycopg2.extras.DictCursor, name='stitch_cursor') as cur:
                 cur.itersize = post_db.CURSOR_ITER_SIZE
