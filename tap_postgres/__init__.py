@@ -410,7 +410,11 @@ def main_impl():
     }
 
     if args.config.get('ssl') == 'true':
-        conn_config['sslmode'] = 'require'
+        # verify-full makes libpq reject a server whose certificate does not chain to a
+        # trusted root or does not match the configured host, before any password is sent.
+        conn_config['sslmode'] = 'verify-full'
+        if args.config.get('ssl_root_cert'):
+            conn_config['sslrootcert'] = args.config['ssl_root_cert']
 
     post_db.CURSOR_ITER_SIZE = int(args.config.get('itersize', post_db.CURSOR_ITER_SIZE))
 
