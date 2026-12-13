@@ -18,7 +18,7 @@ CURSOR_ITER_SIZE = 20000
 
 # pylint: disable=invalid-name,missing-function-docstring
 def calculate_destination_stream_name(stream, md_map):
-    return "{}-{}".format(md_map.get((), {}).get('schema-name'), stream['stream'])
+    return compute_tap_stream_id(md_map.get((), {}).get('schema-name'), stream['stream'])
 
 
 # from the postgres docs:
@@ -203,8 +203,16 @@ def hstore_available(conn_info):
             return False
 
 
+def _encode_stream_id_part(name):
+    # '%' must be escaped first so that the escape sequences stay unambiguous
+    return str(name).replace('%', '%25').replace('-', '%2D')
+
+
 def compute_tap_stream_id(schema_name, table_name):
-    return schema_name + '-' + table_name
+    # The '-' separator never appears inside an encoded part, so distinct
+    # (schema, table) pairs such as ("a-b", "c") and ("a", "b-c") cannot
+    # produce the same stream id. Names without '-' or '%' are unchanged.
+    return _encode_stream_id_part(schema_name) + '-' + _encode_stream_id_part(table_name)
 
 
 # NB> numeric/decimal columns in postgres without a specified scale && precision

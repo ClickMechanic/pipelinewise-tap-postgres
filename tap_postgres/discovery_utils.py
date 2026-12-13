@@ -46,6 +46,17 @@ def discover_db(connection, filter_schemas=None, tables: Optional[List[str]] = N
     """
     table_info = produce_table_info(connection, filter_schemas, tables)
     db_streams = discover_columns(connection, table_info)
+
+    seen = {}
+    for stream in db_streams:
+        tap_stream_id = stream['tap_stream_id']
+        schema_name = metadata.to_map(stream['metadata']).get((), {}).get('schema-name')
+        relation = (schema_name, stream['table_name'])
+        if tap_stream_id in seen and seen[tap_stream_id] != relation:
+            raise Exception('Relations {} and {} map to the same stream id {}'.format(
+                seen[tap_stream_id], relation, tap_stream_id))
+        seen[tap_stream_id] = relation
+
     return db_streams
 
 
