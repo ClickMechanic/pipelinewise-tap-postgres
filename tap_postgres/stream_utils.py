@@ -11,6 +11,8 @@ from tap_postgres.discovery_utils import discover_db
 
 LOGGER = singer.get_logger('tap_postgres')
 
+APPROVED_RELATION_KEYS = ('is-view', 'view-fingerprint')
+
 
 def dump_catalog(all_streams: List[Dict]) -> None:
     """
@@ -86,9 +88,18 @@ def refresh_streams_schema(conn_config: Dict, streams: List[Dict]):
             md_map = metadata.to_map(stream['metadata'])
             meta = md_map.get(())
 
+            # Whether the relation is a view, and which view definition, is what the operator
+            # approved; the sync checks the live relation against these, so keep them.
+            approved = {key: meta[key] for key in APPROVED_RELATION_KEYS if key in meta}
+
             for idx_met, metadatum in enumerate(new_discovery[stream['tap_stream_id']]['metadata']):
                 if not metadatum['breadcrumb']:
                     meta.update(new_discovery[stream['tap_stream_id']]['metadata'][idx_met]['metadata'])
+                    for key in APPROVED_RELATION_KEYS:
+                        meta.pop(key, None)
+                    meta.update(approved)
+                    if 'is-view' not in meta:
+                        meta['is-view'] = metadatum['metadata'].get('is-view')
                     new_discovery[stream['tap_stream_id']]['metadata'][idx_met]['metadata'] = meta
 
             # 2nd step: now copy all the metadata from the updated new discovery to the original stream
